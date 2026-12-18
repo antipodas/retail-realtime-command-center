@@ -1,0 +1,165 @@
+# =============================================================================
+# Real-Time Retail Command Center: central demo configuration
+# =============================================================================
+# Single source of truth. Every component (data generator, SQL templating,
+# benchmark harness, app, deploy scripts) reads from here so there is exactly
+# one place to change catalog names, scale, or the Databricks profile.
+# -----------------------------------------------------------------------------
+
+# --- Databricks target -------------------------------------------------------
+databricks:
+  # The CLI/SDK profile. EVERY Databricks action targets this profile.
+  profile: demo
+  host: https://<your-workspace-host>
+  # Unity Catalog managed objects (no external tables).
+  catalog: retail_demo
+  schema: nimbus
+  # Default serving warehouse the app opens on. Set to the STANDARD serverless
+  # DBSQL warehouse so the demo starts on the "normal" warehouse; the sidebar
+  # selector lets the presenter switch to Real-Time Warehouse (Small) live.
+  warehouse_id: ""   # empty = auto-select a serverless SQL warehouse (see scripts/list_warehouses.py)
+  warehouse_name_hint: "Serverless Starter"
+  # PREP warehouse: a STANDARD serverless DBSQL warehouse used for data prep
+  # (bronze/gold CTAS, OPTIMIZE, ANALYZE). Real-Time Lakehouse warehouses are read-
+  # optimized and reject COPY INTO/TRUNCATE/OPTIMIZE, so prep must run here.
+  prep_warehouse_id: ""   # empty = same as warehouse_id (or auto-select)
+  # Skip CREATE CATALOG (set true when the catalog already exists).
+  catalog_exists: true
+
+# --- Warehouses shown/benchmarked in the demo --------------------------------
+# The benchmark compares two warehouses so the audience sees a clean head-to-head:
+# a STANDARD serverless DBSQL warehouse vs a real-time (Small) warehouse.
+# Order = intended left-to-right story in the Performance Proof page.
+warehouses:
+  - id: "<serverless-warehouse-id>"
+    name: "Serverless Starter (DBSQL)"
+    size: "Small"
+    engine: "DBSQL"
+    role: "baseline"     # standard serverless SQL, the comparison baseline
+  - id: "<real-time-warehouse-id>"
+    name: "Real-Time Warehouse (Small)"
+    size: "Small"
+    engine: "Real-Time Lakehouse"
+    role: "serving"      # the app's default low-latency RT serving warehouse
+
+# --- UC Volume for staging raw synthetic data --------------------------------
+volume:
+  name: raw_landing            # /Volumes/<catalog>/<schema>/raw_landing
+
+# --- Product / brand model (fictional brand names) ---------------------------
+# Fictional brand names for the demo, mapped onto the pipeline's stable
+# brand codes (codes are used as keys in the gold tables + storyline). The
+# underlying data is 100% synthetic; the brand labels are fictional.
+brands:
+  - code: AURORA      # -> Nimbus (flagship, dominant share)
+    name: "Nimbus"
+    weight: 0.44
+    price_index: 1.00
+  - code: PULSE       # -> Northline (youth / fast trend)
+    name: "Northline"
+    weight: 0.16
+    price_index: 0.80
+  - code: MAISON      # -> Maison Duo (premium)
+    name: "Maison Duo"
+    weight: 0.13
+    price_index: 1.35
+  - code: TERRA       # -> Bloc (young / casual)
+    name: "Bloc"
+    weight: 0.15
+    price_index: 0.82
+  - code: LUME        # -> Strada (young women)
+    name: "Strada"
+    weight: 0.08
+    price_index: 0.85
+  - code: ORIGIN      # -> Oasi (lingerie / athleisure)
+    name: "Oasi"
+    weight: 0.04
+    price_index: 1.05
+
+# --- Geography: regions -> countries -> representative cities ----------------
+geography:
+  - region: "Iberia"
+    countries:
+      ES: ["Madrid", "Barcelona", "Valencia", "Sevilla", "A Coruña"]
+      PT: ["Lisboa", "Porto"]
+  - region: "Northern Europe"
+    countries:
+      GB: ["London", "Manchester"]
+      IE: ["Dublin"]
+      DE: ["Berlin", "Munich", "Hamburg"]
+      NL: ["Amsterdam"]
+      SE: ["Stockholm"]
+      DK: ["Copenhagen"]
+  - region: "Southern Europe"
+    countries:
+      IT: ["Milano", "Roma"]
+      FR: ["Paris", "Lyon"]
+      GR: ["Athens"]
+  - region: "Americas"
+    countries:
+      US: ["New York", "Los Angeles", "Miami", "Chicago"]
+      MX: ["Ciudad de México", "Monterrey"]
+      BR: ["São Paulo"]
+  - region: "APAC"
+    countries:
+      JP: ["Tokyo", "Osaka"]
+      CN: ["Shanghai", "Beijing"]
+      KR: ["Seoul"]
+      AU: ["Sydney"]
+
+# --- Scale profiles: pick one via --scale on the generator -------------------
+# Row counts are approximate targets. "demo" is the default: rich enough to feel
+# real, small enough to generate + load in a couple of minutes.
+scales:
+  small:
+    skus: 1500
+    stores: 120
+    days_history: 30
+    behavior_events: 250000
+    sales_rows: 400000
+    inventory_snapshots_per_loc_sku: 8
+  demo:
+    skus: 6000
+    stores: 450
+    days_history: 45
+    behavior_events: 1500000
+    sales_rows: 2500000
+    inventory_snapshots_per_loc_sku: 12
+  showcase:
+    # Mid scale (~6-7M sales rows after diurnal shaping) so heavy scans are big
+    # enough to reveal DBSQL vs Real-Time Warehouse (Small) on single queries, yet still builds
+    # in a few minutes. This is the deployed demo's dataset.
+    skus: 12000
+    stores: 700
+    days_history: 60
+    behavior_events: 9000000
+    sales_rows: 13000000
+    inventory_snapshots_per_loc_sku: 16
+  large:
+    skus: 25000
+    stores: 1200
+    days_history: 90
+    behavior_events: 12000000
+    sales_rows: 20000000
+    inventory_snapshots_per_loc_sku: 20
+
+default_scale: showcase
+
+# --- AI copilot / analyst ----------------------------------------------------
+copilot:
+  # Foundation Model API endpoint used for NL->SQL and narrative summaries.
+  # Databricks-hosted; no external paid service. Falls back to a deterministic
+  # rules engine if the endpoint is unreachable (see app/lib/copilot.py).
+  model_endpoint: "databricks-claude-sonnet-4"
+  fallback_model_endpoint: "databricks-meta-llama-3-3-70b-instruct"
+
+# --- Storyline anchor -------------------------------------------------------
+# The demo's "now". Data is generated relative to this so the storyline events
+# always land in the last ~15 min / last day windows regardless of real clock.
+storyline:
+  anchor_is_now: true          # generator uses current UTC as the anchor
+  spike_brand: AURORA
+  spike_region: "Northern Europe"
+  spike_category: "Outerwear"
+  stockout_region: "Iberia"
+  fulfillment_disruption_region: "Americas"

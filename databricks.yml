@@ -1,0 +1,54 @@
+# =============================================================================
+# Databricks Asset Bundle, Nimbus Group Real-Time Retail Command Center
+# Deploys: the SQL build job (bronze→gold→optimize→validate), the explainer
+# notebook, and the Streamlit Databricks App, all to profile `demo`.
+#
+#   databricks bundle validate --profile demo
+#   databricks bundle deploy   --profile demo -t demo
+#   databricks bundle run retail_build --profile demo -t demo
+# =============================================================================
+bundle:
+  name: retail-command-center
+
+variables:
+  catalog:
+    description: Unity Catalog for the demo.
+    default: retail_demo
+  schema:
+    description: Schema for the demo.
+    default: nimbus
+  volume:
+    description: Raw landing volume.
+    default: raw_landing
+  warehouse_id:
+    description: Real-time serving warehouse (app resource + validate task). Empty means scripts/deploy.py picks one.
+    default: ""
+  prep_warehouse_id:
+    description: Standard serverless warehouse for prep (bronze/gold/optimize). Empty means scripts/deploy.py picks one.
+    default: ""
+
+# Only sync what the workspace needs (app code, notebooks, sql).
+sync:
+  include:
+    - app/**
+    - notebooks/**
+    - sql/**
+    - config/**
+    - bundle/sql_job/**
+  exclude:
+    - data_gen/output/**
+    - "**/__pycache__/**"
+    - benchmarks/runs/**
+
+include:
+  - bundle/resources/*.yml
+
+targets:
+  demo:
+    default: true
+    workspace:
+      host: https://<your-workspace-host>
+      # Deploy all synced code (app, notebooks, sql) under this exact path.
+      root_path: /Workspace/Users/you@example.com/nimbus
+    # warehouse_id is resolved by scripts/deploy.py (it edits the target var) so
+    # you don't have to hand-edit this file; you can also set it here directly.

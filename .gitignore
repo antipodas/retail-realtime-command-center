@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Generated synthetic data (regenerate with scripts/setup.py)
+data_gen/output/
+*.parquet
+
+# Raw benchmark runs (the summary JSON files are kept on purpose)
+benchmarks/runs/
+
+# Databricks bundle state and local CLI caches
+.databricks/
+bundle/.databricks/
+
+# Local Streamlit secrets and IDE files
+.streamlit/secrets.toml
+.idea/
+.vscode/
+
+# OS
+.DS_Store

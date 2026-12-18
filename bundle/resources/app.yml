@@ -1,0 +1,22 @@
+# Databricks App resource, the Streamlit Retail Command Center.
+# The app source is the synced app/ folder. A SQL warehouse is attached as a
+# resource so the app's service principal gets an OAuth token + warehouse id
+# injected at runtime (consumed by app/lib/db.py via DATABRICKS_WAREHOUSE_ID).
+resources:
+  apps:
+    retail_command_center:
+      name: "retail-command-center"
+      description: "Nimbus Group Real-Time Retail Command Center, Real-Time Lakehouse demo."
+      source_code_path: ../../app
+      resources:
+        - name: "sql-warehouse"
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: "CAN_USE"
+        # Prep warehouse (standard DBSQL), attached so the app service principal
+        # can WRITE the engine run-log (Real-Time Lakehouse is read-only). This grants
+        # the SP CAN_USE without needing per-warehouse admin.
+        - name: "prep-warehouse"
+          sql_warehouse:
+            id: ${var.prep_warehouse_id}
+            permission: "CAN_USE"
