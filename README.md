@@ -38,7 +38,7 @@ always land in the recent windows the pages look at.
 | Prep | Serverless SQL warehouse (standard) | Bronze and gold builds, `OPTIMIZE`, and `ANALYZE` need a warehouse that accepts writes |
 | Serving | Real-time SQL warehouse (Small) | Read-optimized, low-latency reads for the app. It rejects writes, so prep never runs here |
 | Gold tables | Pre-aggregated and pre-joined `g_*` tables with liquid clustering | The app reads only gold tables, so each query is small and selective |
-| Build | SQL tasks in a Lakeflow job (bronze, gold, optimize, validate) | The whole serving layer is rebuilt from one command, and validated at the end |
+| Build | SQL tasks in a Lakeflow job (bronze, gold, optimize). Read-path validation runs on the serving warehouse from `deploy.py` | The whole serving layer is rebuilt from one command. Jobs cannot run SQL tasks on a Real-Time warehouse, so the check that reads from it runs from the deployer |
 | App | Databricks Apps (Streamlit) | Hosted next to the data, authenticated as the app's service principal |
 | Warehouse access | SQL warehouse attached as an app resource (`CAN_USE`) | No tokens or hosts in code. The platform injects what the app needs |
 | Copilot | Foundation Model API, with a deterministic fallback | Natural language to SELECT-only SQL, grounded in the schema. The fallback keeps the page useful if the endpoint is unavailable |
@@ -80,52 +80,87 @@ deployed app ships with the same config and measured results.
 
 ## Deploy
 
-You need a Databricks workspace with Unity Catalog and serverless SQL, a Databricks CLI
-profile with access to it, and an existing catalog you can create schemas and volumes in.
-The SQL does not create the catalog.
+Verified end to end on an Azure workspace (CLI 1.20.0, Python 3.11) with the commands below.
+Measured times: `setup.sh small` took 18 seconds with a warm warehouse (about 2.5 minutes on a
+cold start). `deploy.sh` took about 2 minutes from a clean catalog, including the build job
+(about 1.5 minutes), serving validation, and the app start.
 
-1. Create a CLI profile for your workspace (this repo uses the profile name `demo`):
+You need a Databricks workspace with Unity Catalog, a serverless SQL warehouse, and the
+ability to create a **Real-Time (REALTIME) SQL warehouse**. You also need a CLI profile and
+permission to create a catalog, or an existing catalog you can create schemas in.
+
+The profile name is `demo` by default. To use a different one, set `RT_PROFILE=<name>` in
+your shell. Every script below reads it, and so does the bundle.
+
+1. Authenticate a CLI profile (opens a browser) and check it:
 
    ```bash
    databricks auth login --host https://<your-workspace-host> --profile demo
    databricks current-user me --profile demo
    ```
 
-2. Fill in the placeholders:
-   - `config/demo.yaml`: `databricks.host`, `databricks.catalog` (for example an existing
-     catalog), and the two `warehouses` entries (`<serverless-warehouse-id>` and
-     `<real-time-warehouse-id>`). `python scripts/list_warehouses.py` lists the IDs.
-     Leave `warehouse_id` and `prep_warehouse_id` empty to let the scripts pick a
-     serverless warehouse.
-   - `databricks.yml`: `targets.demo.workspace.host` and `root_path`
-     (`/Workspace/Users/<you>/nimbus`).
-
-3. Create the schema, volume, and synthetic data, then upload the data:
+2. Create the catalog and the serving warehouse. Keep the catalog name `retail_rt_demo`, or
+   change `databricks.catalog` in `config/demo.yaml` to a catalog you own:
 
    ```bash
-   ./scripts/setup.sh          # venv, auth check, UC schema and volume, generate and upload
+   databricks catalogs create retail_rt_demo --profile demo
+   databricks warehouses create --profile demo --no-wait --json '{
+     "name": "nimbus-rt-command-center-small", "cluster_size": "Small",
+     "warehouse_type": "REALTIME", "enable_serverless_compute": true,
+     "min_num_clusters": 1, "max_num_clusters": 1, "auto_stop_mins": 10}'
    ```
 
-4. Deploy the bundle (job, notebook, app), run the build job, and roll the dates forward:
+   The warehouse auto-stops after 10 minutes. You do not need to set any IDs in the config:
+   on load, the scripts pick the first `REALTIME` warehouse for serving, and the first
+   standard serverless warehouse (name matching `warehouse_name_hint`) for writes. Set
+   `databricks.warehouse_id` or `databricks.prep_warehouse_id` in `config/demo.yaml` only to
+   pin them. `python scripts/list_warehouses.py` lists what is in the workspace.
+
+   `databricks.host` is not needed (the profile provides the host). The bundle's
+   `root_path` is per user (`/Workspace/Users/<you>/nimbus`), so nothing else needs editing.
+
+3. Generate the synthetic data, create the schema and volume, and upload the data:
 
    ```bash
-   ./scripts/deploy.sh         # renders job SQL, bundle validate and deploy, runs the build
+   ./scripts/setup.sh small    # venv, auth check, UC schema and volume, generate and upload
    ```
 
-   Useful flags: `python scripts/deploy.py --no-run` (deploy only), `--app-only`
-   (redeploy the app), `--no-refresh` (skip the date refresh).
+   `small` builds about 150k sales rows in roughly 2.5 minutes. The default scale, `demo`,
+   and the `showcase` scale used for the committed benchmark, build larger datasets. The
+   same `setup.sh` argument selects them.
 
-5. Measure both warehouses and write the results the Performance Proof page reads:
+4. Deploy the bundle (job, notebook, app), run the build job, validate the read path on the
+   serving warehouse, roll the dates forward, and start the app:
 
    ```bash
-   python scripts/benchmark.py --compare
+   ./scripts/deploy.sh         # renders job SQL, bundle validate and deploy, build, validate, app start
    ```
 
-   Warm the real-time warehouse first. It auto-stops after a while, and a cold start
-   makes the first run look slow.
+   Useful flags: `python scripts/deploy.py --no-run` (deploy only, no build), `--app-only`
+   (redeploy the app), `--no-refresh` (skip the date refresh). Use the venv `python`
+   (`.venv/bin/python`) for these, because the venv holds the SDK version that the scripts
+   are tested with.
 
-Teardown: `./scripts/teardown.sh` destroys the bundle resources and, after a prompt,
-drops the demo schema.
+   When it finishes, the app URL is printed, and `databricks apps get retail-command-center
+   --profile demo` shows its state. The app should be `RUNNING`.
+
+5. Measure both warehouses and write the results that the Performance Proof page reads:
+
+   ```bash
+   python scripts/benchmark.py --compare --iters 5 --warmup 1   # short run; default is --iters 20
+   ```
+
+   This overwrites `benchmarks/latest_summary.json` and `benchmarks/comparison_summary.json`.
+   The committed files hold measurements from the `showcase` scale. Restore them with
+   `git checkout -- benchmarks/` if you want to keep them, or keep your own run.
+
+   Warm the real-time warehouse first. It auto-stops after 10 minutes, and a cold start makes
+   the first run look slow.
+
+Teardown: `./scripts/teardown.sh` destroys the bundle resources (app and job) and, after a
+prompt, drops the demo schema. It does not drop the catalog or the serving warehouse you
+created, so delete those with `databricks catalogs delete` and `databricks warehouses delete`
+when you are finished.
 
 ## Run locally
 
@@ -134,8 +169,9 @@ drops the demo schema.
 ./run_demo.sh --deployed    # list the deployed app for the profile
 ```
 
-Without a reachable warehouse the app runs in an offline mode. Every panel is badged as
-illustrative, and the measured numbers are never filled in.
+`run_demo.sh` uses the same profile (`RT_PROFILE`), so run `./scripts/setup.sh` and
+`./scripts/deploy.sh` first. Without a reachable warehouse the app runs in an offline mode.
+Every panel is badged as illustrative, and the measured numbers are never filled in.
 
 ## Tests
 
@@ -143,11 +179,28 @@ illustrative, and the measured numbers are never filled in.
 python -m pytest tests/ -q  # generator and query rendering, no Databricks connection needed
 ```
 
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| `Real-Time SQL warehouse, which is not supported for jobs` | A job SQL task pointed at the REALTIME warehouse. Only the prep warehouse can run job tasks. |
+| `Auth failed` in `setup.sh` or `deploy.sh` | Check `RT_PROFILE` (or the `demo` profile) with `databricks current-user me --profile <name>`. |
+| `No REALTIME warehouse found` | Create one (step 2), then re-run. Until then the app reads from the standard warehouse. |
+| `databricks warehouses create` prints `failed to reach RUNNING` | The warehouse was created but did not start in time. Use `--no-wait` and check the list. |
+| The Performance Proof numbers look wrong | The committed summaries came from the `showcase` scale. Re-run the benchmark on your scale, or restore the files (see step 5). |
+| AI Analyst answers only the prebuilt questions | The model endpoint is not reachable from the app. Check that `databricks-claude-sonnet-4-5` exists in the workspace. |
+| Stock-out and campaign storyline panels are empty | The data clock is old. Run `RT_PROFILE=<name> python scripts/refresh_dates.py` (or `deploy.sh` without `--no-refresh`). |
+
 ## Notes and limits
 
 - The real-time warehouse rejects writes, so the bronze and gold builds run on the
   standard warehouse. The validation step runs on the serving warehouse to prove the read
-  path end to end.
+  path end to end. It runs from `deploy.py`, not from the job, because Jobs reject
+  Real-Time warehouses for SQL tasks.
+- The AI Analyst uses the Foundation Model API (`databricks-claude-sonnet-4-5`). It needs the
+  `openai` and `httpx` packages, which are in `app/requirements.txt`. If the model cannot be
+  reached, the copilot answers the prebuilt questions with its rules engine and labels the
+  result `rules-fallback-default`.
 - The gold layer is rebuilt on demand. The same serving path can sit behind streaming
   ingestion and incremental gold tables without app changes, but that is not implemented
   here.

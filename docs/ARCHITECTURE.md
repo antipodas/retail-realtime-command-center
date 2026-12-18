@@ -5,13 +5,13 @@
 | Layer | Component | Tech | Notes |
 |-------|-----------|------|-------|
 | Generation | `data_gen/generate.py` | Python + NumPy | Configurable, seeded, vectorized synthetic data + scripted storyline. Local. |
-| Landing | UC **Volume** `retail_demo.nimbus.raw_landing` | Unity Catalog Volume | Parquet staging (staging only, not served). |
+| Landing | UC **Volume** `retail_rt_demo.nimbus.raw_landing` | Unity Catalog Volume | Parquet staging (staging only, not served). |
 | Bronze | 9 managed tables | Delta / UC managed | Loaded via `COPY INTO` from the volume. Written once at setup. |
 | Gold (serving) | `g_*` tables | Delta / UC managed, liquid-clustered | Pre-joined & pre-aggregated. **The only tables the app reads.** OPTIMIZE + ANALYZE applied. |
 | Serving path | `databricks-sql-connector` | Serverless SQL Warehouse | Low-latency, high-concurrency reads, the **Real-Time Lakehouse** path. |
 | App | Streamlit **Databricks App** | Streamlit + Plotly | 8 sections + AI copilot. Reads gold via the connector. |
 | Copilot | NL→SQL + narrative | **Databricks Foundation Model API** | Schema-grounded, SELECT-only; deterministic fallback. |
-| Orchestration | Databricks **Asset Bundle** | `databricks.yml` + `bundle/` | Job (bronze→gold→optimize→validate) + notebook + app. All → profile `demo`. |
+| Orchestration | Databricks **Asset Bundle** | `databricks.yml` + `bundle/` | Job (bronze→gold→optimize) + notebook + app. Read-path validation runs from `deploy.py` on the serving warehouse, because Jobs cannot run SQL tasks on a Real-Time warehouse. All → the profile in `RT_PROFILE` (default `demo`). |
 | Benchmark | `scripts/benchmark.py` | Python | Real measured p50/p95/p99 + concurrency; writes `benchmarks/`. |
 
 ## Data flow
@@ -84,15 +84,15 @@ both warehouses to tell the DBSQL → RT-Small serving story.
 
 | Context | How creds resolve |
 |---------|-------------------|
-| Local (scripts, benchmark, `run_demo.sh`) | `databricks-sdk`/connector via **profile `demo`** (OAuth U2M). |
+| Local (scripts, benchmark, `run_demo.sh`) | `databricks-sdk`/connector via the profile in `RT_PROFILE` (default `demo`, OAuth U2M). |
 | Deployed app | App service principal, platform injects `DATABRICKS_HOST` + OAuth token; the attached `sql-warehouse` resource grants `CAN_USE`. `app/lib/db.py` reads the injected warehouse id, or discovers a warehouse via the SDK as a fallback. |
 
 ## Constraints & assumptions
 
-- Requires a `demo` profile authenticated once via `databricks auth login`.
-- Assumes permission to create catalog `retail_demo` (or reuse an existing catalog
+- Requires a CLI profile (`demo` by default, or `RT_PROFILE`) authenticated once via `databricks auth login`.
+- Assumes permission to create catalog `retail_rt_demo` (or reuse an existing catalog
   by editing `config/demo.yaml`).
-- The copilot assumes a Foundation Model endpoint (`databricks-claude-sonnet-4`,
+- The copilot assumes a Foundation Model endpoint (`databricks-claude-sonnet-4-5`,
   fallback `databricks-meta-llama-3-3-70b-instruct`); if neither is available the
   deterministic rules engine answers the prebuilt questions.
 - Data freshness in this demo is "rebuild on demand"; the same serving path
