@@ -13,7 +13,7 @@
 -- Unified location dimension (stores + digital) so downstream joins are simple.
 -- Explicit CASTs keep both UNION branches type-identical (schema inference from
 -- read_files can differ between the two source tables, e.g. sqm/store_id).
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_location_dim AS
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_location_dim AS
 SELECT CAST(location_id AS STRING) AS location_id,
        CAST(store_id AS STRING)    AS store_id,
        CAST(region AS STRING)      AS region,
@@ -24,7 +24,7 @@ SELECT CAST(location_id AS STRING) AS location_id,
        CAST(omni_share AS DOUBLE)  AS omni_share,
        CAST(channel_type AS STRING) AS channel_type,
        CAST(NULL AS STRING)        AS platform
-FROM retail_demo.nimbus.store_dimension
+FROM retail_rt_demo.nimbus.store_dimension
 UNION ALL
 SELECT CAST(location_id AS STRING),
        CAST(store_id AS STRING),
@@ -36,13 +36,13 @@ SELECT CAST(location_id AS STRING),
        CAST(omni_share AS DOUBLE),
        CAST(channel_type AS STRING),
        CAST(platform AS STRING)
-FROM retail_demo.nimbus.digital_channel_dimension;
+FROM retail_rt_demo.nimbus.digital_channel_dimension;
 
 -- ---------------------------------------------------------------------------
 -- g_sales_enriched, sales joined to product + location + derived time buckets.
 -- This is the workhorse for revenue/margin/conversion drill-downs.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_sales_enriched
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_sales_enriched
 CLUSTER BY (region, brand, event_date) AS
 SELECT
   s.event_ts,
@@ -55,15 +55,15 @@ SELECT
   s.units, s.unit_list_price, s.discount_pct, s.revenue, s.gross_profit,
   s.returns_risk, s.promotion_flag,
   (s.gross_profit / NULLIF(s.revenue, 0))                    AS realized_margin_pct
-FROM retail_demo.nimbus.sales_facts s
-LEFT JOIN retail_demo.nimbus.product_catalog p USING (sku_id)
-LEFT JOIN retail_demo.nimbus.g_location_dim l USING (location_id);
+FROM retail_rt_demo.nimbus.sales_facts s
+LEFT JOIN retail_rt_demo.nimbus.product_catalog p USING (sku_id)
+LEFT JOIN retail_rt_demo.nimbus.g_location_dim l USING (location_id);
 
 -- ---------------------------------------------------------------------------
 -- g_exec_kpis_hourly, pre-aggregated executive KPIs by hour x region x brand.
 -- Powers the exec overview trends with tiny scans.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_exec_kpis_hourly
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_exec_kpis_hourly
 CLUSTER BY (event_hour, region) AS
 SELECT
   event_hour,
@@ -76,14 +76,14 @@ SELECT
   AVG(realized_margin_pct)              AS avg_margin,
   SUM(revenue * returns_risk)           AS revenue_at_returns_risk,
   COUNT(*)                              AS order_lines
-FROM retail_demo.nimbus.g_sales_enriched
+FROM retail_rt_demo.nimbus.g_sales_enriched
 GROUP BY event_hour, CAST(event_hour AS DATE), region, brand, channel_type;
 
 -- ---------------------------------------------------------------------------
 -- g_conversion_funnel, segment/region/brand funnel from behavior events.
 -- Powers conversion trends + hyperpersonalization panels.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_conversion_funnel
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_conversion_funnel
 CLUSTER BY (event_date, region, segment_id) AS
 SELECT
   CAST(event_ts AS DATE)                AS event_date,
@@ -96,14 +96,14 @@ SELECT
   COUNT(*)                              AS sessions,
   SUM(purchases) / NULLIF(SUM(product_views), 0)  AS conversion_rate,
   SUM(basket_adds) / NULLIF(SUM(product_views), 0) AS add_to_cart_rate
-FROM retail_demo.nimbus.customer_behavior_events
+FROM retail_rt_demo.nimbus.customer_behavior_events
 GROUP BY 1, 2, segment_id, region, channel_id, brand_affinity;
 
 -- ---------------------------------------------------------------------------
 -- g_inventory_health, inventory joined to product with demand signal so we can
 -- surface "low-stock high-demand" and "margin at risk" instantly.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_inventory_health
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_inventory_health
 CLUSTER BY (region, stock_risk_flag) AS
 WITH recent_demand AS (
   -- Demand over the trailing 7 days RELATIVE TO THE FRESHEST SALE, not to
@@ -111,8 +111,8 @@ WITH recent_demand AS (
   -- to "now" made units_7d/revenue_7d collapse to 0 once the data aged past a
   -- week (empty inventory pages). Relative-to-data keeps them populated forever.
   SELECT sku_id, SUM(units) AS units_7d, SUM(revenue) AS revenue_7d
-  FROM retail_demo.nimbus.g_sales_enriched
-  WHERE event_ts >= (SELECT MAX(event_ts) FROM retail_demo.nimbus.g_sales_enriched) - INTERVAL 7 DAYS
+  FROM retail_rt_demo.nimbus.g_sales_enriched
+  WHERE event_ts >= (SELECT MAX(event_ts) FROM retail_rt_demo.nimbus.g_sales_enriched) - INTERVAL 7 DAYS
   GROUP BY sku_id
 )
 SELECT
@@ -127,14 +127,14 @@ SELECT
   i.available_to_promise / NULLIF(COALESCE(d.units_7d, 0) / 7.0, 0) AS days_of_cover,
   -- margin-at-risk score: high-margin + aged/markdown = risk of value erosion
   CASE WHEN i.stock_age_days > 120 AND p.gross_margin_pct > 0.5 THEN 1 ELSE 0 END AS margin_at_risk_flag
-FROM retail_demo.nimbus.inventory_snapshot i
-LEFT JOIN retail_demo.nimbus.product_catalog p USING (sku_id)
+FROM retail_rt_demo.nimbus.inventory_snapshot i
+LEFT JOIN retail_rt_demo.nimbus.product_catalog p USING (sku_id)
 LEFT JOIN recent_demand d USING (sku_id);
 
 -- ---------------------------------------------------------------------------
 -- g_fulfillment_pressure, node signals rolled up to region with a ranked score.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_fulfillment_pressure AS
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_fulfillment_pressure AS
 SELECT
   region,
   COUNT(*)                              AS nodes,
@@ -146,20 +146,20 @@ SELECT
   AVG(on_time_pct)                      AS avg_on_time_pct,
   -- composite pressure index 0..1
   (0.4*AVG(delay_risk) + 0.3*AVG(shipping_pressure) + 0.3*AVG(labor_pressure)) AS pressure_index
-FROM retail_demo.nimbus.fulfillment_signals
+FROM retail_rt_demo.nimbus.fulfillment_signals
 GROUP BY region;
 
 -- Keep node-level too (for drill-down cards).
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_fulfillment_nodes AS
-SELECT * FROM retail_demo.nimbus.fulfillment_signals;
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_fulfillment_nodes AS
+SELECT * FROM retail_rt_demo.nimbus.fulfillment_signals;
 
 -- ---------------------------------------------------------------------------
 -- g_campaign_performance, campaign funnel enriched with a plan-vs-actual flag.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_campaign_performance AS
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_campaign_performance AS
 WITH benchmarks AS (
   SELECT campaign_type, AVG(cvr) AS type_avg_cvr, AVG(ctr) AS type_avg_ctr
-  FROM retail_demo.nimbus.campaign_events GROUP BY campaign_type
+  FROM retail_rt_demo.nimbus.campaign_events GROUP BY campaign_type
 )
 SELECT
   c.*,
@@ -168,19 +168,19 @@ SELECT
   CASE WHEN c.cvr < 0.6 * b.type_avg_cvr THEN 'underperforming'
        WHEN c.cvr > 1.2 * b.type_avg_cvr THEN 'overperforming'
        ELSE 'on_plan' END AS performance_flag
-FROM retail_demo.nimbus.campaign_events c
+FROM retail_rt_demo.nimbus.campaign_events c
 LEFT JOIN benchmarks b USING (campaign_type);
 
 -- ---------------------------------------------------------------------------
 -- g_realtime_pulse, the "what changed in the last 15 min / hour" lens.
 -- Compares the most recent 15-min window against the prior comparable window.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE retail_demo.nimbus.g_realtime_pulse AS
-WITH now_ts AS (SELECT max(event_ts) AS t_now FROM retail_demo.nimbus.sales_facts),
+CREATE OR REPLACE TABLE retail_rt_demo.nimbus.g_realtime_pulse AS
+WITH now_ts AS (SELECT max(event_ts) AS t_now FROM retail_rt_demo.nimbus.sales_facts),
 last15 AS (
   SELECT region, brand, category,
          SUM(revenue) AS rev_15m, SUM(units) AS units_15m, COUNT(*) AS lines_15m
-  FROM retail_demo.nimbus.g_sales_enriched, now_ts
+  FROM retail_rt_demo.nimbus.g_sales_enriched, now_ts
   WHERE event_ts >= t_now - INTERVAL 15 MINUTES
   GROUP BY region, brand, category
 ),
@@ -188,7 +188,7 @@ prior AS (
   -- prior 15-min window as a naive baseline
   SELECT region, brand, category,
          SUM(revenue) AS rev_prev, SUM(units) AS units_prev
-  FROM retail_demo.nimbus.g_sales_enriched, now_ts
+  FROM retail_rt_demo.nimbus.g_sales_enriched, now_ts
   WHERE event_ts >= t_now - INTERVAL 30 MINUTES
     AND event_ts <  t_now - INTERVAL 15 MINUTES
   GROUP BY region, brand, category
