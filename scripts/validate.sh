@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command end-to-end validation against profile demo.
+# One-command end-to-end validation against profile $RT_PROFILE (default demo).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -d ".venv" ] && source .venv/bin/activate || true

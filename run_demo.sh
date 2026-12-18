@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PROFILE="demo"
+PROFILE="${RT_PROFILE:-demo}"
 
 if [ "${1:-}" = "--deployed" ]; then
   [ -d ".venv" ] && source .venv/bin/activate || true

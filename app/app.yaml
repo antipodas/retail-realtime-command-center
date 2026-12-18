@@ -22,13 +22,13 @@ command:
   - "true"
 
 env:
-  - name: RT_CATALOG
-    value: "retail_demo"
-  - name: RT_SCHEMA
-    value: "nimbus"
+  # Catalog, schema and warehouse hints come from the synced config/demo.yaml.
   # The SQL warehouse attached as the app resource named 'sql-warehouse' exposes
   # its id here. If the platform's injected env-var name differs, app/lib/db.py
   # falls back to discovering the warehouse via the SDK using the app service
   # principal's injected DATABRICKS_HOST + OAuth token, so serving works either way.
   - name: DATABRICKS_WAREHOUSE_ID
     valueFrom: "sql-warehouse"
+  # Standard serverless warehouse for writes (the run log). Real-Time warehouses are read-only.
+  - name: DATABRICKS_PREP_WAREHOUSE_ID
+    valueFrom: "prep-warehouse"

@@ -12,8 +12,9 @@ resources:
         demo: retail_command_center
         product: lakehouse_rt
       # Prep tasks (bronze/gold/optimize) run on the STANDARD serverless prep
-      # warehouse, Real-Time Lakehouse rejects write/load ops. Validate runs on the
-      # RT serving warehouse to prove the read path works end-to-end.
+      # warehouse: Real-Time Lakehouse warehouses reject write/load ops, and Jobs
+      # reject Real-Time warehouses for SQL tasks. The read-path validation runs
+      # on the serving warehouse from scripts/deploy.py (sql/05_validate.sql) instead.
       tasks:
         - task_key: bronze_load
           sql_task:
@@ -34,10 +35,3 @@ resources:
             warehouse_id: ${var.prep_warehouse_id}
             file:
               path: ../sql_job/04_optimize.sql
-        - task_key: validate
-          depends_on:
-            - task_key: optimize
-          sql_task:
-            warehouse_id: ${var.warehouse_id}
-            file:
-              path: ../sql_job/05_validate.sql

@@ -50,6 +50,7 @@ from scripts._common import (  # noqa: E402
     err,
     info,
     ok,
+    resolve_serving_warehouse,
     resolve_warehouse,
     rule,
     sdk_client,
@@ -99,41 +100,51 @@ def main() -> int:
     db = cfg_db()
     profile = db["profile"]
 
-    rule("Resolve warehouse")
+    rule("Resolve warehouses")
     try:
         w, _ = sdk_client()
         me = w.current_user.me()
         ok(f"authenticated as {me.user_name} (profile {profile})")
     except Exception as e:  # noqa: BLE001
         err(f"Auth failed: {e}")
-        warn("Run:  databricks auth login --profile demo")
+        warn(f"Run:  databricks auth login --profile {profile}")
         return 2
-    wid = resolve_warehouse(w)
-    ok(f"warehouse_id={wid}")
+    serving_wid = resolve_serving_warehouse(w)
+    prep_wid = resolve_warehouse(w)
+    ok(f"serving (REALTIME) warehouse_id={serving_wid}")
+    ok(f"prep (standard serverless) warehouse_id={prep_wid}")
 
     rule("Render job SQL")
     if run([sys.executable, "scripts/render_job_sql.py"]):
         err("render failed"); return 1
 
-    var = f"warehouse_id={wid}"
+    var = ["--var", f"warehouse_id={serving_wid}", "--var", f"prep_warehouse_id={prep_wid}"]
 
     rule("Validate bundle")
     if run(["databricks", "bundle", "validate", "--profile", profile, "-t", TARGET,
-            "--var", var]):
+            *var]):
         err("bundle validate failed"); return 1
 
     rule("Deploy bundle")
     if run(["databricks", "bundle", "deploy", "--profile", profile, "-t", TARGET,
-            "--var", var]):
+            *var]):
         err("bundle deploy failed"); return 1
     ok("bundle deployed")
 
     if not args.app_only and not args.no_run:
-        rule("Run build job (bronze → gold → optimize → validate)")
+        rule("Run build job (bronze → gold → optimize)")
         if run(["databricks", "bundle", "run", "retail_build",
-                "--profile", profile, "-t", TARGET, "--var", var]):
+                "--profile", profile, "-t", TARGET, *var]):
             err("build job failed"); return 1
         ok("serving layer built")
+
+        # Read-path validation on the REALTIME serving warehouse (Jobs cannot run SQL
+        # tasks on it, so this runs here). sql/05_validate.sql only reads.
+        rule("Validate the read path on the serving warehouse")
+        if run([sys.executable, "scripts/run_sql.py", "sql/05_validate.sql", "--print",
+                "--warehouse-id", serving_wid]):
+            err("validation failed on the serving warehouse"); return 1
+        ok("validation passed on the serving warehouse")
 
         # The generator anchors data to build time, but the app queries the last
         # 7-14 days relative to current_date(). Roll the clock forward so the
@@ -148,10 +159,11 @@ def main() -> int:
                 return 1
 
     rule("App")
-    warn("If this is the first deploy, start the app once with:")
-    info(f"  databricks bundle run retail_command_center --profile {profile} -t {TARGET} --var {var}")
-    info("Find the app URL in the workspace UI (Compute → Apps) or via:")
-    info(f"  databricks apps list --profile {profile}")
+    info("Start or redeploy the app (the bundle deploy only creates it):")
+    if run(["databricks", "bundle", "run", "retail_command_center",
+            "--profile", profile, "-t", TARGET, *var]):
+        err("app start failed; run it by hand with the command above"); return 1
+    info(f"App status: databricks apps get retail-command-center --profile {profile}")
 
     ok("Deploy complete.")
     return 0

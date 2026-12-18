@@ -9,20 +9,23 @@
 # --- Databricks target -------------------------------------------------------
 databricks:
   # The CLI/SDK profile. EVERY Databricks action targets this profile.
+  # Profile name from ~/.databrickscfg. Override per shell with RT_PROFILE=<name>.
+  # The host comes from the profile, so no host is set here.
   profile: demo
-  host: https://<your-workspace-host>
-  # Unity Catalog managed objects (no external tables).
-  catalog: retail_demo
+  host: ""
+  # Unity Catalog managed objects (no external tables). Create the catalog first
+  # (databricks catalogs create <name>); the setup SQL creates the schema and volume.
+  catalog: retail_rt_demo
   schema: nimbus
-  # Default serving warehouse the app opens on. Set to the STANDARD serverless
-  # DBSQL warehouse so the demo starts on the "normal" warehouse; the sidebar
-  # selector lets the presenter switch to Real-Time Warehouse (Small) live.
-  warehouse_id: ""   # empty = auto-select a serverless SQL warehouse (see scripts/list_warehouses.py)
+  # SERVING warehouse: a REALTIME (Real-Time Lakehouse) warehouse, Small. The app reads
+  # from it. Empty = the first REALTIME warehouse in the workspace (created with
+  # `databricks warehouses create --json '{"warehouse_type":"REALTIME", ...}' --no-wait`).
+  warehouse_id: ""
+  # PREP warehouse: a STANDARD serverless warehouse for writes (bronze/gold CTAS,
+  # OPTIMIZE, ANALYZE, run log). Real-Time warehouses reject COPY INTO/UPDATE/OPTIMIZE.
+  # Empty = the serverless warehouse whose name matches the hint below, else any serverless one.
+  prep_warehouse_id: ""
   warehouse_name_hint: "Serverless Starter"
-  # PREP warehouse: a STANDARD serverless DBSQL warehouse used for data prep
-  # (bronze/gold CTAS, OPTIMIZE, ANALYZE). Real-Time Lakehouse warehouses are read-
-  # optimized and reject COPY INTO/TRUNCATE/OPTIMIZE, so prep must run here.
-  prep_warehouse_id: ""   # empty = same as warehouse_id (or auto-select)
   # Skip CREATE CATALOG (set true when the catalog already exists).
   catalog_exists: true
 
@@ -30,13 +33,14 @@ databricks:
 # The benchmark compares two warehouses so the audience sees a clean head-to-head:
 # a STANDARD serverless DBSQL warehouse vs a real-time (Small) warehouse.
 # Order = intended left-to-right story in the Performance Proof page.
+# An empty id is resolved by role at load time (baseline = prep, serving = REALTIME).
 warehouses:
-  - id: "<serverless-warehouse-id>"
+  - id: ""
     name: "Serverless Starter (DBSQL)"
     size: "Small"
     engine: "DBSQL"
     role: "baseline"     # standard serverless SQL, the comparison baseline
-  - id: "<real-time-warehouse-id>"
+  - id: ""
     name: "Real-Time Warehouse (Small)"
     size: "Small"
     engine: "Real-Time Lakehouse"
@@ -150,8 +154,8 @@ copilot:
   # Foundation Model API endpoint used for NL->SQL and narrative summaries.
   # Databricks-hosted; no external paid service. Falls back to a deterministic
   # rules engine if the endpoint is unreachable (see app/lib/copilot.py).
-  model_endpoint: "databricks-claude-sonnet-4"
-  fallback_model_endpoint: "databricks-meta-llama-3-3-70b-instruct"
+  model_endpoint: "databricks-claude-sonnet-4-5"
+  fallback_model_endpoint: "databricks-claude-haiku-4-5"
 
 # --- Storyline anchor -------------------------------------------------------
 # The demo's "now". Data is generated relative to this so the storyline events

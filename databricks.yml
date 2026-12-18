@@ -12,8 +12,8 @@ bundle:
 
 variables:
   catalog:
-    description: Unity Catalog for the demo.
-    default: retail_demo
+    description: Unity Catalog for the demo (must match config/demo.yaml databricks.catalog).
+    default: retail_rt_demo
   schema:
     description: Schema for the demo.
     default: nimbus
@@ -38,7 +38,6 @@ sync:
   exclude:
     - data_gen/output/**
     - "**/__pycache__/**"
-    - benchmarks/runs/**
 
 include:
   - bundle/resources/*.yml
@@ -47,8 +46,8 @@ targets:
   demo:
     default: true
     workspace:
-      host: https://<your-workspace-host>
-      # Deploy all synced code (app, notebooks, sql) under this exact path.
-      root_path: /Workspace/Users/you@example.com/nimbus
+      # The host comes from the CLI profile (--profile / RT_PROFILE). The path is per user.
+      # Deploy all synced code (app, notebooks, sql) under this path.
+      root_path: /Workspace/Users/${workspace.current_user.userName}/nimbus
     # warehouse_id is resolved by scripts/deploy.py (it edits the target var) so
     # you don't have to hand-edit this file; you can also set it here directly.

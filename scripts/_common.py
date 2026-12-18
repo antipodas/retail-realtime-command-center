@@ -51,20 +51,23 @@ def cfg_db() -> dict:
 
 
 def resolve_warehouse(w=None) -> str:
-    """Return a warehouse_id: config pin, else auto-select serverless/first."""
+    """Warehouse for WRITES (DDL, COPY INTO, CTAS, OPTIMIZE, UPDATE): the standard
+    serverless prep warehouse. Real-Time Lakehouse warehouses reject writes.
+    The config pin wins; otherwise it is discovered by role in config/loader.py."""
+    db = cfg_db()
+    wid = db.get("prep_warehouse_id") or db.get("warehouse_id")
+    if not wid:
+        raise RuntimeError(
+            "No standard serverless SQL warehouse found. Create one or set "
+            "databricks.prep_warehouse_id in config/demo.yaml.")
+    return wid
+
+
+def resolve_serving_warehouse(w=None) -> str:
+    """Warehouse the app reads from: the REALTIME serving warehouse (config pin, else
+    discovered). Falls back to the prep warehouse, with a warning, if none exists."""
     db = cfg_db()
     if db.get("warehouse_id"):
         return db["warehouse_id"]
-    if w is None:
-        w, _ = sdk_client()
-    hint = db.get("warehouse_name_hint")
-    warehouses = list(w.warehouses.list())
-    if not warehouses:
-        raise RuntimeError("No SQL warehouses available for profile.")
-    for wh in warehouses:
-        if wh.name == hint:
-            return wh.id
-    for wh in warehouses:
-        if getattr(wh, "enable_serverless_compute", False):
-            return wh.id
-    return warehouses[0].id
+    warn("No REALTIME warehouse found, serving from the standard warehouse instead.")
+    return resolve_warehouse(w)

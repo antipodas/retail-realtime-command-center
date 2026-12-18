@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROFILE="demo"
+PROFILE="${RT_PROFILE:-demo}"
 SCALE="${1:-demo}"
 
 echo "▸ Nimbus Group Real-Time Retail Command Center, setup (profile: ${PROFILE}, scale: ${SCALE})"
