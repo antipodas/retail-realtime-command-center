@@ -208,3 +208,7 @@ python -m pytest tests/ -q  # generator and query rendering, no Databricks conne
   answer the prebuilt questions.
 
 Built by Pedro Algaba.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Copyright 2026 Pedro Algaba.
