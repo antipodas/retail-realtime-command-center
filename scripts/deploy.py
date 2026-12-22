@@ -54,6 +54,7 @@ from scripts._common import (  # noqa: E402
     resolve_warehouse,
     rule,
     sdk_client,
+    warehouse_auto_stop_mins,
     warn,
 )
 
@@ -113,6 +114,11 @@ def main() -> int:
     prep_wid = resolve_warehouse(w)
     ok(f"serving (REALTIME) warehouse_id={serving_wid}")
     ok(f"prep (standard serverless) warehouse_id={prep_wid}")
+    # Cost guard: the serving warehouse must stop when idle. README step 2 sets 10 minutes.
+    auto_stop = warehouse_auto_stop_mins(w, serving_wid)
+    if auto_stop is not None and (auto_stop == 0 or auto_stop > 10):
+        warn(f"serving warehouse auto_stop_mins={auto_stop or 'off'}: it bills while idle. "
+             "Set auto_stop_mins to 10 (README step 2) or stop it with scripts/teardown.sh --stop-only.")
 
     rule("Render job SQL")
     if run([sys.executable, "scripts/render_job_sql.py"]):

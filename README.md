@@ -8,6 +8,8 @@ measures how fast each answer comes back.
 
 > Company names are fictional and every dataset is synthetic.
 
+New to Databricks? Read the [beginner walkthrough](docs/WALKTHROUGH_FOR_BEGINNERS.md) first. It explains what the demo shows, the terms it uses, and what you will see after deploying.
+
 ## What it does
 
 The app has one page per question:
@@ -68,7 +70,7 @@ bundle/               Asset Bundle resources (job, app) and the rendered job SQL
 config/demo.yaml      Single source of truth: profile, catalog, warehouses, scale, brands
 data_gen/             Seeded synthetic data generator
 databricks.yml        Asset Bundle root: variables and the demo target
-docs/                 Architecture, benchmarking method, presenter guide
+docs/                 Architecture, benchmarking method, presenter guide, beginner walkthrough
 notebooks/            Readable bronze-to-gold walkthrough for the technical drill-down
 scripts/              setup, deploy, run, validate, benchmark, teardown helpers
 sql/                  SQL templates (${catalog}, ${schema}, ${volume})
@@ -77,6 +79,19 @@ tests/                Offline tests for the generator and query rendering
 
 `app/config` and `app/benchmarks` are copies that `scripts/deploy.py` refreshes, so the
 deployed app ships with the same config and measured results.
+
+## Before you deploy: permissions and cost
+
+Permissions the deploy needs, in the workspace that the `demo` profile points to:
+
+- **Unity Catalog:** `USE CATALOG` and `CREATE SCHEMA` on the catalog (`retail_rt_demo` by default, or the one you set in `config/demo.yaml`). The schema owner can then create the volume and the tables. If the catalog does not exist yet, you also need `CREATE CATALOG` on the metastore.
+- **SQL warehouses:** permission to create one Real-Time (`REALTIME`) SQL warehouse (step 2), and `CAN USE` on a standard serverless warehouse for the build job. The bundle attaches both warehouses to the app, so you need `CAN MANAGE` on the serving warehouse (owning it is enough).
+- **Jobs and Databricks Apps:** permission to create jobs and apps. The app runs as its own service principal, which the platform creates with the app.
+- **Workspace files:** write access to your home folder (`/Workspace/Users/<you>/nimbus`), where the bundle uploads the app, the notebook and the SQL.
+- **Optional, AI Analyst:** `CAN QUERY` on the `databricks-claude-sonnet-4-5` Foundation Model endpoint. Without it, the analyst answers the prebuilt questions with rules.
+- **Locally:** the Databricks CLI with a profile named `demo` (or `RT_PROFILE`), and Python 3.10 or newer.
+
+Cost guard: the serving warehouse must auto-stop. Step 2 creates it with `auto_stop_mins: 10`, and `scripts/deploy.py` warns if the serving warehouse has no auto-stop or one longer than 10 minutes. The app does not stop on its own. See [Clean up](#clean-up) for what bills while idle.
 
 ## Deploy
 
@@ -141,8 +156,8 @@ your shell. Every script below reads it, and so does the bundle.
    (`.venv/bin/python`) for these, because the venv holds the SDK version that the scripts
    are tested with.
 
-   When it finishes, the app URL is printed, and `databricks apps get retail-command-center
-   --profile demo` shows its state. The app should be `RUNNING`.
+   When it finishes, `databricks apps get retail-command-center --profile demo` shows the app's
+   state and its `url`. The app should be `RUNNING`.
 
 5. Measure both warehouses and write the results that the Performance Proof page reads:
 
@@ -157,10 +172,7 @@ your shell. Every script below reads it, and so does the bundle.
    Warm the real-time warehouse first. It auto-stops after 10 minutes, and a cold start makes
    the first run look slow.
 
-Teardown: `./scripts/teardown.sh` destroys the bundle resources (app and job) and, after a
-prompt, drops the demo schema. It does not drop the catalog or the serving warehouse you
-created, so delete those with `databricks catalogs delete` and `databricks warehouses delete`
-when you are finished.
+When you are finished, follow [Clean up](#clean-up).
 
 ## Run locally
 
@@ -172,6 +184,46 @@ when you are finished.
 `run_demo.sh` uses the same profile (`RT_PROFILE`), so run `./scripts/setup.sh` and
 `./scripts/deploy.sh` first. Without a reachable warehouse the app runs in an offline mode.
 Every panel is badged as illustrative, and the measured numbers are never filled in.
+
+## Clean up
+
+Three commands, run in this order. They use the `demo` profile (or `RT_PROFILE`).
+
+1. **Check what is left.** Read-only, changes nothing:
+
+   ```bash
+   ./scripts/teardown.sh --dry-run
+   ```
+
+   It lists each demo resource that still exists and whether it bills while idle. Exit code 0 means nothing demo-owned is left; 2 means something is still there.
+
+2. **Pause.** Keeps all data:
+
+   ```bash
+   ./scripts/teardown.sh --stop-only
+   ```
+
+   Stops the app and the serving warehouse. Nothing is deleted.
+
+3. **Remove.**
+
+   ```bash
+   ./scripts/teardown.sh
+   ```
+
+   It shows the plan and asks you to type `DELETE` (`--yes` skips the prompt). It removes the app, the build job, the serving warehouse, the `nimbus` schema with its tables, volume and run log, and the bundle's files in your workspace home folder. It then runs the check again and prints what is left. Two options: `--keep-data` keeps the schema, and `--drop-catalog` also drops the catalog, only when it is empty.
+
+   The teardown matches only this demo's names (the app, the job, the warehouse named `nimbus-rt-command-center-small` or the id you pin in `config/demo.yaml`, and the configured catalog and schema). It never touches the standard serverless warehouse or anything else in the workspace.
+
+| Object | Bills while idle? | How to stop it |
+|--------|-------------------|----------------|
+| App `retail-command-center` | Yes, while it runs | `--stop-only`, or the full removal |
+| Serving warehouse (Real-Time) | Yes, while it runs. Auto-stops after 10 minutes | `--stop-only`, or the full removal |
+| Build job | No, it bills only during a run | Nothing to do |
+| Schema, tables, volume | Storage only, sized by the scale you generated | Full removal, or leave with `--keep-data` |
+| Catalog | No | `--drop-catalog` (only when empty) |
+
+If you will leave the demo deployed, set a budget alert for the workspace in the account console before you walk away, so spend reaches you without relying on memory. The standard serverless warehouse and the Foundation Model endpoint bill per use, so they cost nothing while nobody is querying.
 
 ## Tests
 

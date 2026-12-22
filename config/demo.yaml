@@ -26,6 +26,9 @@ databricks:
   # Empty = the serverless warehouse whose name matches the hint below, else any serverless one.
   prep_warehouse_id: ""
   warehouse_name_hint: "Serverless Starter"
+  # The name README step 2 gives the serving warehouse. teardown.py only removes a warehouse
+  # whose name matches this exactly, or whose id is pinned above. It never removes by role.
+  serving_warehouse_name: "nimbus-rt-command-center-small"
   # Skip CREATE CATALOG (set true when the catalog already exists).
   catalog_exists: true
 

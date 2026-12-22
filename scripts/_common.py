@@ -63,6 +63,15 @@ def resolve_warehouse(w=None) -> str:
     return wid
 
 
+def warehouse_auto_stop_mins(w, wid: str) -> int | None:
+    """auto_stop_mins of a warehouse (0 means it never stops when idle). Read from the raw
+    REST payload so it does not depend on the installed SDK's enum values. None if unknown."""
+    try:
+        return int(w.api_client.do("GET", f"/api/2.0/sql/warehouses/{wid}").get("auto_stop_mins") or 0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def resolve_serving_warehouse(w=None) -> str:
     """Warehouse the app reads from: the REALTIME serving warehouse (config pin, else
     discovered). Falls back to the prep warehouse, with a warning, if none exists."""
